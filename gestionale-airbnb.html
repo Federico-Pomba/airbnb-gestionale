@@ -1,0 +1,791 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gestionale Airbnb</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gradient-to-br from-blue-50 to-indigo-100 min-h-screen">
+    <div id="app"></div>
+
+    <script>
+        // State Management
+        let state = {
+            activeTab: 'prenotazioni',
+            prenotazioni: [],
+            ospiti: [],
+            messaggi: [],
+            checklist: [],
+            spese: [],
+            codiciBox: [],
+            showModal: false,
+            modalType: '',
+            viewingDocuments: null,
+            messaggioDefault: "Ciao {nome}! 👋\n\nGrazie per aver prenotato dal {checkin} al {checkout}.\n\nSono felice di ospitarti! Ti invierò tutte le informazioni per il check-in qualche giorno prima del tuo arrivo.\n\nSe hai domande, sono a disposizione!\n\nA presto! 🏠"
+        };
+
+        // Load data from localStorage
+        function loadData() {
+            const saved = localStorage.getItem('airbnbManagerData');
+            if (saved) {
+                const data = JSON.parse(saved);
+                state = { ...state, ...data, activeTab: 'prenotazioni', showModal: false, viewingDocuments: null };
+            }
+        }
+
+        // Save data to localStorage
+        function saveData() {
+            const toSave = {
+                prenotazioni: state.prenotazioni,
+                ospiti: state.ospiti,
+                messaggi: state.messaggi,
+                checklist: state.checklist,
+                spese: state.spese,
+                codiciBox: state.codiciBox,
+                messaggioDefault: state.messaggioDefault
+            };
+            localStorage.setItem('airbnbManagerData', JSON.stringify(toSave));
+        }
+
+        // Helper functions
+        function inviaMessaggioAutomatico(prenotazione) {
+            const messaggio = state.messaggioDefault
+                .replace('{nome}', prenotazione.nomeOspite)
+                .replace('{checkin}', prenotazione.checkIn)
+                .replace('{checkout}', prenotazione.checkOut);
+            
+            const nuovoMessaggio = {
+                id: Date.now(),
+                prenotazioneId: prenotazione.id,
+                nomeOspite: prenotazione.nomeOspite,
+                testo: messaggio,
+                data: new Date().toISOString(),
+                tipo: 'automatico'
+            };
+            
+            state.messaggi.push(nuovoMessaggio);
+        }
+
+        function aggiungiPrenotazione(formData) {
+            const prenotazione = {
+                id: Date.now(),
+                nomeOspite: formData.get('nome'),
+                cognomeOspite: formData.get('cognome'),
+                emailOspite: formData.get('email'),
+                telefonoOspite: formData.get('telefono'),
+                nazionalita: formData.get('nazionalita'),
+                dataNascita: formData.get('dataNascita'),
+                checkIn: formData.get('checkin'),
+                checkOut: formData.get('checkout'),
+                numeroOspiti: formData.get('ospiti'),
+                prezzo: formData.get('prezzo'),
+                stato: 'confermata'
+            };
+            
+            state.prenotazioni.push(prenotazione);
+            
+            // Aggiungi o aggiorna ospite
+            const esistente = state.ospiti.find(o => o.email === prenotazione.emailOspite);
+            if (!esistente) {
+                state.ospiti.push({
+                    id: Date.now(),
+                    nome: prenotazione.nomeOspite,
+                    cognome: prenotazione.cognomeOspite,
+                    email: prenotazione.emailOspite,
+                    telefono: prenotazione.telefonoOspite,
+                    nazionalita: prenotazione.nazionalita,
+                    dataNascita: prenotazione.dataNascita,
+                    documenti: [],
+                    prenotazioni: 1
+                });
+            } else {
+                esistente.prenotazioni++;
+            }
+            
+            inviaMessaggioAutomatico(prenotazione);
+            state.showModal = false;
+            saveData();
+            render();
+        }
+
+        function aggiungiDocumento(ospiteId, file) {
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const ospite = state.ospiti.find(o => o.id === ospiteId);
+                if (ospite) {
+                    if (!ospite.documenti) ospite.documenti = [];
+                    ospite.documenti.push({
+                        id: Date.now(),
+                        nome: file.name,
+                        tipo: file.type,
+                        data: new Date().toISOString(),
+                        dataUrl: e.target.result
+                    });
+                    saveData();
+                    render();
+                }
+            };
+            reader.readAsDataURL(file);
+        }
+
+        function aggiungiCodice(formData) {
+            state.codiciBox.push({
+                id: Date.now(),
+                codice: formData.get('codice'),
+                descrizione: formData.get('descrizione'),
+                dataCreazione: new Date().toISOString(),
+                attivo: true
+            });
+            state.showModal = false;
+            saveData();
+            render();
+        }
+
+        function disattivaCodice(id) {
+            const codice = state.codiciBox.find(c => c.id === id);
+            if (codice) {
+                codice.attivo = false;
+                codice.dataDisattivazione = new Date().toISOString();
+                saveData();
+                render();
+            }
+        }
+
+        function aggiungiChecklist(formData) {
+            state.checklist.push({
+                id: Date.now(),
+                nome: formData.get('nome'),
+                completato: false
+            });
+            state.showModal = false;
+            saveData();
+            render();
+        }
+
+        function toggleChecklist(id) {
+            const item = state.checklist.find(i => i.id === id);
+            if (item) {
+                item.completato = !item.completato;
+                saveData();
+                render();
+            }
+        }
+
+        function aggiungiSpesa(formData) {
+            state.spese.push({
+                id: Date.now(),
+                descrizione: formData.get('descrizione'),
+                importo: formData.get('importo'),
+                categoria: formData.get('categoria'),
+                data: new Date().toISOString()
+            });
+            state.showModal = false;
+            saveData();
+            render();
+        }
+
+        function eliminaPrenotazione(id) {
+            if (confirm('Sei sicuro?')) {
+                state.prenotazioni = state.prenotazioni.filter(p => p.id !== id);
+                state.messaggi = state.messaggi.filter(m => m.prenotazioneId !== id);
+                saveData();
+                render();
+            }
+        }
+
+        function calcolaStatistiche() {
+            const totaleRicavi = state.prenotazioni.reduce((sum, p) => sum + parseFloat(p.prezzo || 0), 0);
+            const totaleSpese = state.spese.reduce((sum, s) => sum + parseFloat(s.importo || 0), 0);
+            return {
+                totaleRicavi,
+                totaleSpese,
+                guadagnoNetto: totaleRicavi - totaleSpese
+            };
+        }
+
+        // Render functions
+        function render() {
+            const app = document.getElementById('app');
+            app.innerHTML = `
+                ${renderHeader()}
+                ${renderTabs()}
+                <div class="max-w-7xl mx-auto px-4 py-8">
+                    ${renderContent()}
+                </div>
+                ${state.showModal ? renderModal() : ''}
+                ${state.viewingDocuments ? renderDocumentsModal() : ''}
+            `;
+            attachEventListeners();
+        }
+
+        function renderHeader() {
+            const stats = calcolaStatistiche();
+            return `
+                <div class="bg-white shadow-lg">
+                    <div class="max-w-7xl mx-auto px-4 py-6">
+                        <div class="flex items-center justify-between">
+                            <div class="flex items-center gap-3">
+                                <div class="bg-gradient-to-r from-pink-500 to-red-500 p-3 rounded-xl">
+                                    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2">
+                                        <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+                                    </svg>
+                                </div>
+                                <div>
+                                    <h1 class="text-3xl font-bold text-gray-800">Gestionale Airbnb</h1>
+                                    <p class="text-gray-600">Gestisci prenotazioni e automatizza messaggi</p>
+                                </div>
+                            </div>
+                            <div class="flex gap-4">
+                                <div class="text-center bg-green-50 px-4 py-2 rounded-lg">
+                                    <div class="text-2xl font-bold text-green-600">€${stats.totaleRicavi.toFixed(2)}</div>
+                                    <div class="text-xs text-gray-600">Ricavi</div>
+                                </div>
+                                <div class="text-center bg-blue-50 px-4 py-2 rounded-lg">
+                                    <div class="text-2xl font-bold text-blue-600">${state.prenotazioni.length}</div>
+                                    <div class="text-xs text-gray-600">Prenotazioni</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderTabs() {
+            const tabs = [
+                { id: 'prenotazioni', label: 'Prenotazioni' },
+                { id: 'messaggi', label: 'Messaggi' },
+                { id: 'ospiti', label: 'Ospiti' },
+                { id: 'codici', label: 'Codici Box' },
+                { id: 'checklist', label: 'Checklist' },
+                { id: 'finanze', label: 'Finanze' }
+            ];
+
+            return `
+                <div class="bg-white border-b border-gray-200">
+                    <div class="max-w-7xl mx-auto px-4">
+                        <div class="flex gap-1">
+                            ${tabs.map(tab => `
+                                <button onclick="changeTab('${tab.id}')" 
+                                    class="px-6 py-3 font-medium transition-all ${
+                                        state.activeTab === tab.id
+                                            ? 'text-pink-600 border-b-2 border-pink-600 bg-pink-50'
+                                            : 'text-gray-600 hover:text-gray-800 hover:bg-gray-50'
+                                    }">
+                                    ${tab.label}
+                                </button>
+                            `).join('')}
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderContent() {
+            switch(state.activeTab) {
+                case 'prenotazioni': return renderPrenotazioni();
+                case 'messaggi': return renderMessaggi();
+                case 'ospiti': return renderOspiti();
+                case 'codici': return renderCodici();
+                case 'checklist': return renderChecklist();
+                case 'finanze': return renderFinanze();
+                default: return '';
+            }
+        }
+
+        function renderPrenotazioni() {
+            return `
+                <div class="flex justify-between items-center mb-6">
+                    <h2 class="text-2xl font-bold text-gray-800">Le tue prenotazioni</h2>
+                    <button onclick="openModal('prenotazione')" 
+                        class="bg-pink-600 text-white px-6 py-3 rounded-lg hover:bg-pink-700 transition-all shadow-lg">
+                        + Nuova Prenotazione
+                    </button>
+                </div>
+                <div class="grid gap-4">
+                    ${state.prenotazioni.length === 0 ? `
+                        <div class="bg-white rounded-xl p-12 text-center shadow-md">
+                            <h3 class="text-xl font-semibold text-gray-700 mb-2">Nessuna prenotazione</h3>
+                            <p class="text-gray-500">Aggiungi la tua prima prenotazione!</p>
+                        </div>
+                    ` : state.prenotazioni.map(p => `
+                        <div class="bg-white rounded-xl p-6 shadow-md hover:shadow-xl transition-all">
+                            <div class="flex justify-between items-start">
+                                <div class="flex-1">
+                                    <h3 class="text-xl font-bold text-gray-800">${p.nomeOspite} ${p.cognomeOspite || ''}</h3>
+                                    <span class="bg-green-100 text-green-700 px-3 py-1 rounded-full text-sm font-medium inline-block mt-2">
+                                        ${p.stato}
+                                    </span>
+                                    <div class="grid grid-cols-2 gap-4 mt-4">
+                                        <div>
+                                            <p class="text-sm text-gray-500">Check-in</p>
+                                            <p class="font-semibold">${new Date(p.checkIn).toLocaleDateString('it-IT')}</p>
+                                        </div>
+                                        <div>
+                                            <p class="text-sm text-gray-500">Check-out</p>
+                                            <p class="font-semibold">${new Date(p.checkOut).toLocaleDateString('it-IT')}</p>
+                                        </div>
+                                        <div>
+                                            <p class="text-sm text-gray-500">Ospiti</p>
+                                            <p class="font-semibold">${p.numeroOspiti}</p>
+                                        </div>
+                                        <div>
+                                            <p class="text-sm text-gray-500">Prezzo</p>
+                                            <p class="font-semibold text-green-600 text-lg">€${p.prezzo}</p>
+                                        </div>
+                                    </div>
+                                    <p class="text-sm text-gray-500 mt-3">📧 ${p.emailOspite}</p>
+                                </div>
+                                <button onclick="eliminaPrenotazione(${p.id})" 
+                                    class="text-red-500 hover:text-red-700 p-2 hover:bg-red-50 rounded-lg">
+                                    🗑️
+                                </button>
+                            </div>
+                        </div>
+                    `).join('')}
+                </div>
+            `;
+        }
+
+        function renderMessaggi() {
+            return `
+                <div class="mb-6">
+                    <h2 class="text-2xl font-bold text-gray-800 mb-4">Messaggi automatici</h2>
+                    <div class="bg-white rounded-xl p-6 shadow-md">
+                        <h3 class="font-semibold text-gray-800 mb-3">Messaggio di benvenuto</h3>
+                        <textarea id="messaggioDefault" 
+                            class="w-full p-4 border border-gray-300 rounded-lg mb-3 font-mono text-sm"
+                            rows="8">${state.messaggioDefault}</textarea>
+                        <p class="text-sm text-gray-500 mb-4">Usa {nome}, {checkin}, {checkout}</p>
+                        <button onclick="salvaMessaggio()" 
+                            class="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700">
+                            Salva
+                        </button>
+                    </div>
+                </div>
+                <h3 class="text-xl font-bold text-gray-800 mb-4">Storico messaggi (${state.messaggi.length})</h3>
+                <div class="grid gap-4">
+                    ${state.messaggi.length === 0 ? `
+                        <div class="bg-white rounded-xl p-12 text-center shadow-md">
+                            <p class="text-gray-500">Nessun messaggio inviato</p>
+                        </div>
+                    ` : state.messaggi.sort((a, b) => new Date(b.data) - new Date(a.data)).map(m => `
+                        <div class="bg-white rounded-xl p-6 shadow-md">
+                            <div class="flex justify-between mb-3">
+                                <div>
+                                    <h4 class="font-bold text-gray-800">${m.nomeOspite}</h4>
+                                    <p class="text-sm text-gray-500">${new Date(m.data).toLocaleString('it-IT')}</p>
+                                </div>
+                                <span class="bg-blue-100 text-blue-700 px-3 py-1 rounded-full text-xs">automatico</span>
+                            </div>
+                            <div class="bg-gray-50 p-4 rounded-lg">
+                                <p class="text-gray-700 whitespace-pre-line">${m.testo}</p>
+                            </div>
+                        </div>
+                    `).join('')}
+                </div>
+            `;
+        }
+
+        function renderOspiti() {
+            return `
+                <h2 class="text-2xl font-bold text-gray-800 mb-6">Database Ospiti (${state.ospiti.length})</h2>
+                <div class="grid gap-4">
+                    ${state.ospiti.length === 0 ? `
+                        <div class="bg-white rounded-xl p-12 text-center shadow-md">
+                            <p class="text-gray-500">Nessun ospite registrato</p>
+                        </div>
+                    ` : state.ospiti.map(o => `
+                        <div class="bg-white rounded-xl p-6 shadow-md">
+                            <div class="flex justify-between items-start mb-4">
+                                <div>
+                                    <h3 class="text-xl font-bold text-gray-800">${o.nome} ${o.cognome || ''}</h3>
+                                    <div class="mt-3 space-y-1">
+                                        <p class="text-gray-600">📧 ${o.email}</p>
+                                        ${o.telefono ? `<p class="text-gray-600">📱 ${o.telefono}</p>` : ''}
+                                        ${o.nazionalita ? `<p class="text-gray-600">🌍 ${o.nazionalita}</p>` : ''}
+                                        ${o.dataNascita ? `<p class="text-gray-600">🎂 ${new Date(o.dataNascita).toLocaleDateString('it-IT')}</p>` : ''}
+                                    </div>
+                                    <span class="bg-purple-100 text-purple-700 px-3 py-1 rounded-full text-sm font-medium inline-block mt-3">
+                                        ${o.prenotazioni} prenotazion${o.prenotazioni !== 1 ? 'i' : 'e'}
+                                    </span>
+                                </div>
+                                <button onclick="viewDocuments(${o.id})" 
+                                    class="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700">
+                                    📄 Documenti (${o.documenti?.length || 0})
+                                </button>
+                            </div>
+                            <div class="mt-4 pt-4 border-t">
+                                <label class="text-sm text-gray-600 cursor-pointer hover:text-gray-800">
+                                    📤 Carica documento
+                                    <input type="file" accept="image/*,.pdf" class="hidden" 
+                                        onchange="handleFileUpload(event, ${o.id})">
+                                </label>
+                            </div>
+                            ${o.documenti && o.documenti.length > 0 ? `
+                                <div class="mt-4 space-y-2">
+                                    ${o.documenti.map(doc => `
+                                        <div class="flex items-center justify-between bg-gray-50 p-3 rounded-lg">
+                                            <span class="text-sm">📄 ${doc.nome}</span>
+                                            <button onclick="window.open('${doc.dataUrl}', '_blank')" 
+                                                class="text-blue-600 hover:text-blue-800">
+                                                👁️ Apri
+                                            </button>
+                                        </div>
+                                    `).join('')}
+                                </div>
+                            ` : ''}
+                        </div>
+                    `).join('')}
+                </div>
+            `;
+        }
+
+        function renderCodici() {
+            const attivi = state.codiciBox.filter(c => c.attivo);
+            const disattivi = state.codiciBox.filter(c => !c.attivo);
+            
+            return `
+                <div class="flex justify-between items-center mb-6">
+                    <h2 class="text-2xl font-bold text-gray-800">Codici Box</h2>
+                    <button onclick="openModal('codice')" 
+                        class="bg-pink-600 text-white px-6 py-3 rounded-lg hover:bg-pink-700 shadow-lg">
+                        + Nuovo Codice
+                    </button>
+                </div>
+
+                <div class="mb-8">
+                    <h3 class="text-lg font-semibold text-gray-800 mb-4 flex items-center gap-2">
+                        <div class="w-3 h-3 bg-green-500 rounded-full"></div>
+                        Codici Attivi (${attivi.length})
+                    </h3>
+                    <div class="grid gap-4">
+                        ${attivi.length === 0 ? `
+                            <div class="bg-white rounded-xl p-8 text-center shadow-md">
+                                <p class="text-gray-500">Nessun codice attivo</p>
+                            </div>
+                        ` : attivi.map(c => `
+                            <div class="bg-white rounded-xl p-6 shadow-md border-l-4 border-green-500">
+                                <div class="flex justify-between items-start">
+                                    <div>
+                                        <h3 class="text-2xl font-bold text-gray-800 font-mono mb-2">🔑 ${c.codice}</h3>
+                                        <p class="text-gray-600">${c.descrizione}</p>
+                                        <p class="text-sm text-gray-500 mt-2">
+                                            Creato: ${new Date(c.dataCreazione).toLocaleDateString('it-IT')}
+                                        </p>
+                                    </div>
+                                    <button onclick="disattivaCodice(${c.id})" 
+                                        class="bg-red-100 text-red-600 px-4 py-2 rounded-lg hover:bg-red-200">
+                                        Disattiva
+                                    </button>
+                                </div>
+                            </div>
+                        `).join('')}
+                    </div>
+                </div>
+
+                ${disattivi.length > 0 ? `
+                    <div>
+                        <h3 class="text-lg font-semibold text-gray-800 mb-4 flex items-center gap-2">
+                            <div class="w-3 h-3 bg-gray-400 rounded-full"></div>
+                            Codici Disattivati (${disattivi.length})
+                        </h3>
+                        <div class="grid gap-4">
+                            ${disattivi.map(c => `
+                                <div class="bg-gray-50 rounded-xl p-6 shadow-md opacity-60">
+                                    <h3 class="text-xl font-bold text-gray-600 font-mono line-through">🔑 ${c.codice}</h3>
+                                    <p class="text-gray-500">${c.descrizione}</p>
+                                </div>
+                            `).join('')}
+                        </div>
+                    </div>
+                ` : ''}
+            `;
+        }
+
+        function renderChecklist() {
+            return `
+                <div class="flex justify-between items-center mb-6">
+                    <h2 class="text-2xl font-bold text-gray-800">Checklist (${state.checklist.length})</h2>
+                    <button onclick="openModal('checklist')" 
+                        class="bg-pink-600 text-white px-6 py-3 rounded-lg hover:bg-pink-700 shadow-lg">
+                        + Aggiungi Task
+                    </button>
+                </div>
+                <div class="grid gap-3">
+                    ${state.checklist.length === 0 ? `
+                        <div class="bg-white rounded-xl p-12 text-center shadow-md">
+                            <p class="text-gray-500">Nessun task</p>
+                        </div>
+                    ` : state.checklist.map(item => `
+                        <div onclick="toggleChecklist(${item.id})" 
+                            class="bg-white rounded-xl p-4 shadow-md flex items-center gap-4 cursor-pointer hover:shadow-lg">
+                            <div class="w-6 h-6 rounded-full border-2 flex items-center justify-center ${
+                                item.completato ? 'bg-green-500 border-green-500' : 'border-gray-300'
+                            }">
+                                ${item.completato ? '✓' : ''}
+                            </div>
+                            <h4 class="font-semibold ${item.completato ? 'line-through text-gray-500' : 'text-gray-800'}">
+                                ${item.nome}
+                            </h4>
+                        </div>
+                    `).join('')}
+                </div>
+            `;
+        }
+
+        function renderFinanze() {
+            const stats = calcolaStatistiche();
+            return `
+                <h2 class="text-2xl font-bold text-gray-800 mb-6">Gestione Finanze</h2>
+                <div class="grid grid-cols-3 gap-4 mb-8">
+                    <div class="bg-gradient-to-br from-green-500 to-green-600 rounded-xl p-6 text-white shadow-lg">
+                        <p class="text-green-100 mb-2">Ricavi Totali</p>
+                        <p class="text-4xl font-bold">€${stats.totaleRicavi.toFixed(2)}</p>
+                    </div>
+                    <div class="bg-gradient-to-br from-red-500 to-red-600 rounded-xl p-6 text-white shadow-lg">
+                        <p class="text-red-100 mb-2">Spese Totali</p>
+                        <p class="text-4xl font-bold">€${stats.totaleSpese.toFixed(2)}</p>
+                    </div>
+                    <div class="bg-gradient-to-br from-blue-500 to-blue-600 rounded-xl p-6 text-white shadow-lg">
+                        <p class="text-blue-100 mb-2">Guadagno Netto</p>
+                        <p class="text-4xl font-bold">€${stats.guadagnoNetto.toFixed(2)}</p>
+                    </div>
+                </div>
+
+                <div class="flex justify-between items-center mb-6">
+                    <h3 class="text-xl font-bold text-gray-800">Spese (${state.spese.length})</h3>
+                    <button onclick="openModal('spesa')" 
+                        class="bg-pink-600 text-white px-6 py-3 rounded-lg hover:bg-pink-700 shadow-lg">
+                        + Aggiungi Spesa
+                    </button>
+                </div>
+
+                <div class="grid gap-3">
+                    ${state.spese.length === 0 ? `
+                        <div class="bg-white rounded-xl p-12 text-center shadow-md">
+                            <p class="text-gray-500">Nessuna spesa registrata</p>
+                        </div>
+                    ` : state.spese.map(s => `
+                        <div class="bg-white rounded-xl p-4 shadow-md flex justify-between items-center">
+                            <div>
+                                <h4 class="font-semibold text-gray-800">${s.descrizione}</h4>
+                                <p class="text-sm text-gray-500">${s.categoria}</p>
+                            </div>
+                            <p class="text-xl font-bold text-red-600">-€${parseFloat(s.importo).toFixed(2)}</p>
+                        </div>
+                    `).join('')}
+                </div>
+            `;
+        }
+
+        function renderModal() {
+            const forms = {
+                prenotazione: `
+                    <form id="modalForm" class="space-y-4">
+                        <input name="nome" type="text" placeholder="Nome" required class="w-full p-3 border rounded-lg">
+                        <input name="cognome" type="text" placeholder="Cognome" required class="w-full p-3 border rounded-lg">
+                        <input name="email" type="email" placeholder="Email" required class="w-full p-3 border rounded-lg">
+                        <input name="telefono" type="tel" placeholder="Telefono" class="w-full p-3 border rounded-lg">
+                        <input name="nazionalita" type="text" placeholder="Nazionalità" class="w-full p-3 border rounded-lg">
+                        <input name="dataNascita" type="date" class="w-full p-3 border rounded-lg">
+                        <input name="checkin" type="date" required class="w-full p-3 border rounded-lg">
+                        <input name="checkout" type="date" required class="w-full p-3 border rounded-lg">
+                        <input name="ospiti" type="number" placeholder="N. ospiti" required min="1" class="w-full p-3 border rounded-lg">
+                        <input name="prezzo" type="number" step="0.01" placeholder="Prezzo €" required class="w-full p-3 border rounded-lg">
+                        <button type="submit" class="w-full bg-pink-600 text-white py-3 rounded-lg hover:bg-pink-700">
+                            Aggiungi Prenotazione
+                        </button>
+                    </form>
+                `,
+                checklist: `
+                    <form id="modalForm" class="space-y-4">
+                        <input name="nome" type="text" placeholder="Nome task" required class="w-full p-3 border rounded-lg">
+                        <button type="submit" class="w-full bg-pink-600 text-white py-3 rounded-lg hover:bg-pink-700">
+                            Aggiungi Task
+                        </button>
+                    </form>
+                `,
+                spesa: `
+                    <form id="modalForm" class="space-y-4">
+                        <input name="descrizione" type="text" placeholder="Descrizione" required class="w-full p-3 border rounded-lg">
+                        <input name="importo" type="number" step="0.01" placeholder="Importo €" required class="w-full p-3 border rounded-lg">
+                        <select name="categoria" required class="w-full p-3 border rounded-lg">
+                            <option value="">Categoria</option>
+                            <option value="pulizie">Pulizie</option>
+                            <option value="manutenzione">Manutenzione</option>
+                            <option value="biancheria">Biancheria</option>
+                            <option value="utenze">Utenze</option>
+                            <option value="altro">Altro</option>
+                        </select>
+                        <button type="submit" class="w-full bg-pink-600 text-white py-3 rounded-lg hover:bg-pink-700">
+                            Aggiungi Spesa
+                        </button>
+                    </form>
+                `,
+                codice: `
+                    <form id="modalForm" class="space-y-4">
+                        <input name="codice" type="text" placeholder="Codice" required class="w-full p-3 border rounded-lg font-mono text-lg">
+                        <textarea name="descrizione" placeholder="Descrizione" required class="w-full p-3 border rounded-lg" rows="3"></textarea>
+                        <button type="submit" class="w-full bg-pink-600 text-white py-3 rounded-lg hover:bg-pink-700">
+                            Aggiungi Codice
+                        </button>
+                    </form>
+                `
+            };
+
+            const titles = {
+                prenotazione: 'Nuova Prenotazione',
+                checklist: 'Nuovo Task',
+                spesa: 'Nuova Spesa',
+                codice: 'Nuovo Codice'
+            };
+
+            return `
+                <div class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+                    <div class="bg-white rounded-2xl p-8 max-w-md w-full shadow-2xl max-h-[90vh] overflow-y-auto">
+                        <div class="flex justify-between items-center mb-6">
+                            <h3 class="text-2xl font-bold">${titles[state.modalType]}</h3>
+                            <button onclick="closeModal()" class="text-gray-500 hover:text-gray-700 text-2xl">×</button>
+                        </div>
+                        ${forms[state.modalType]}
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderDocumentsModal() {
+            const ospite = state.viewingDocuments;
+            return `
+                <div class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+                    <div class="bg-white rounded-2xl p-8 max-w-4xl w-full max-h-[90vh] overflow-y-auto shadow-2xl">
+                        <div class="flex justify-between items-center mb-6">
+                            <h3 class="text-2xl font-bold">Documenti di ${ospite.nome} ${ospite.cognome || ''}</h3>
+                            <button onclick="closeDocuments()" class="text-gray-500 hover:text-gray-700 text-2xl">×</button>
+                        </div>
+
+                        <div class="mb-6 bg-blue-50 p-4 rounded-lg">
+                            <h4 class="font-semibold mb-2">Informazioni</h4>
+                            <div class="grid grid-cols-2 gap-3 text-sm">
+                                <div>Email: ${ospite.email}</div>
+                                ${ospite.telefono ? `<div>Tel: ${ospite.telefono}</div>` : ''}
+                                ${ospite.nazionalita ? `<div>Nazionalità: ${ospite.nazionalita}</div>` : ''}
+                                ${ospite.dataNascita ? `<div>Nato il: ${new Date(ospite.dataNascita).toLocaleDateString('it-IT')}</div>` : ''}
+                            </div>
+                        </div>
+
+                        <h4 class="font-semibold mb-4">Documenti (${ospite.documenti?.length || 0})</h4>
+                        ${!ospite.documenti || ospite.documenti.length === 0 ? `
+                            <div class="text-center py-12 bg-gray-50 rounded-lg">
+                                <p class="text-gray-500">Nessun documento</p>
+                            </div>
+                        ` : `
+                            <div class="space-y-4">
+                                ${ospite.documenti.map(doc => `
+                                    <div class="bg-gray-50 rounded-lg p-4">
+                                        <div class="flex justify-between mb-3">
+                                            <h5 class="font-semibold">${doc.nome}</h5>
+                                            <button onclick="window.open('${doc.dataUrl}', '_blank')" 
+                                                class="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700">
+                                                Apri
+                                            </button>
+                                        </div>
+                                        ${doc.tipo.startsWith('image/') ? `
+                                            <img src="${doc.dataUrl}" alt="${doc.nome}" 
+                                                class="w-full max-h-96 object-contain bg-white rounded border">
+                                        ` : `
+                                            <div class="bg-white p-8 rounded border text-center">
+                                                <p class="text-gray-600">📄 Documento PDF</p>
+                                            </div>
+                                        `}
+                                    </div>
+                                `).join('')}
+                            </div>
+                        `}
+
+                        <div class="mt-6">
+                            <label class="block">
+                                <div class="bg-pink-600 text-white px-6 py-3 rounded-lg text-center cursor-pointer hover:bg-pink-700">
+                                    Carica nuovo documento
+                                </div>
+                                <input type="file" accept="image/*,.pdf" class="hidden" 
+                                    onchange="handleFileUpload(event, ${ospite.id})">
+                            </label>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function attachEventListeners() {
+            const form = document.getElementById('modalForm');
+            if (form) {
+                form.onsubmit = function(e) {
+                    e.preventDefault();
+                    const formData = new FormData(form);
+                    
+                    switch(state.modalType) {
+                        case 'prenotazione':
+                            aggiungiPrenotazione(formData);
+                            break;
+                        case 'checklist':
+                            aggiungiChecklist(formData);
+                            break;
+                        case 'spesa':
+                            aggiungiSpesa(formData);
+                            break;
+                        case 'codice':
+                            aggiungiCodice(formData);
+                            break;
+                    }
+                };
+            }
+        }
+
+        // Global functions
+        window.changeTab = function(tab) {
+            state.activeTab = tab;
+            render();
+        };
+
+        window.openModal = function(type) {
+            state.modalType = type;
+            state.showModal = true;
+            render();
+        };
+
+        window.closeModal = function() {
+            state.showModal = false;
+            render();
+        };
+
+        window.viewDocuments = function(ospiteId) {
+            state.viewingDocuments = state.ospiti.find(o => o.id === ospiteId);
+            render();
+        };
+
+        window.closeDocuments = function() {
+            state.viewingDocuments = null;
+            render();
+        };
+
+        window.handleFileUpload = function(event, ospiteId) {
+            const file = event.target.files[0];
+            if (file) {
+                aggiungiDocumento(ospiteId, file);
+            }
+        };
+
+        window.salvaMessaggio = function() {
+            state.messaggioDefault = document.getElementById('messaggioDefault').value;
+            saveData();
+            alert('Messaggio salvato!');
+        };
+
+        // Initialize
+        loadData();
+        render();
+    </script>
+</body>
+</html>
